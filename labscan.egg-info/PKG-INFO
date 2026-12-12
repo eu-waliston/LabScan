@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: labscan
+Version: 2.0.0
+Summary: Scanner de vulnerabilidades para laboratório: SCA, SAST, segredos, configuração, imagens Docker, SBOM CycloneDX e dashboard web.
+License: MIT
+Classifier: Programming Language :: Python :: 3
+Classifier: Topic :: Security
+Classifier: License :: OSI Approved :: MIT License
+Requires-Python: >=3.8
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Provides-Extra: yaml
+Requires-Dist: pyyaml>=6; extra == "yaml"
+Dynamic: license-file
