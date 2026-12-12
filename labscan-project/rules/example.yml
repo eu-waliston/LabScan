@@ -1,0 +1,23 @@
+# Exemplo de plugin de regras do LabScan.
+# Dica: use ASPAS SIMPLES nas regex para não precisar duplicar as barras invertidas.
+- id: ACME-001
+  title: Uso de biblioteca criptográfica interna obsoleta
+  pattern: 'legacy_crypto\.(encrypt|decrypt)\('
+  extensions: [".py", ".js"]
+  severity: HIGH
+  cwe: CWE-327
+  recommendation: Migre para a biblioteca corporativa 'acme-crypto' v2.
+
+- id: ACME-002
+  title: Endpoint de debug exposto
+  pattern: '/internal/debug'
+  extensions: ["*"]          # qualquer arquivo de texto
+  severity: MEDIUM
+  cwe: CWE-489
+  recommendation: Remova rotas de debug antes do deploy.
+
+# Desativa uma regra embutida (ex.: ruído de Math.random em um projeto sem tokens):
+- id: JS-006
+  enabled: false
+  title: desativada
+  pattern: 'x'

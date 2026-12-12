@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+.labscan/
+relatorio*.html
+relatorio*.json
+sbom*.json
+*.tar

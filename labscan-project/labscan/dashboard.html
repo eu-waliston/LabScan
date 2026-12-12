@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LabScan</title>
+<style nonce="__NONCE__">
+:root{--bg:#f4f5f7;--fg:#14171c;--card:#fff;--bd:#dde1e7;--mut:#5b6573;--acc:#2563eb;--row:#f0f3f8}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1217;--fg:#e6e9ee;--card:#161b22;--bd:#29313c;--mut:#99a4b3;--acc:#60a5fa;--row:#1d242d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;gap:1rem;padding:.8rem 1.2rem;background:var(--card);border-bottom:1px solid var(--bd)}
+header h1{font-size:18px;margin:0}.muted{color:var(--mut)}.small{font-size:12px}
+.layout{display:grid;grid-template-columns:320px 1fr;gap:1rem;padding:1rem;align-items:start}
+@media (max-width:900px){.layout{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:1rem;margin-bottom:1rem}
+.card h2{font-size:14px;margin:0 0 .7rem}
+label{display:block;margin:.5rem 0 .2rem;font-weight:600;font-size:12px}
+input[type=text],select{width:100%;padding:.45rem .55rem;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)}
+.chk{display:flex;gap:.4rem;align-items:center;font-weight:400;margin-top:.7rem}
+button{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:.5rem .9rem;font-weight:600;cursor:pointer}
+button.sec{background:transparent;color:var(--acc);border:1px solid var(--bd)}
+button:disabled{opacity:.5}
+ul{list-style:none;margin:0;padding:0}
+li.h{padding:.5rem;border:1px solid transparent;border-radius:6px;cursor:pointer;word-break:break-all}
+li.h:hover,li.sel{background:var(--row);border-color:var(--bd)}
+.cards{display:flex;flex-wrap:wrap;gap:.6rem;margin-bottom:1rem}
+.sc{flex:1;min-width:90px;text-align:center;padding:.7rem;border:1px solid var(--bd);border-radius:8px;background:var(--card)}
+.sc b{display:block;font-size:24px}
+.charts{display:flex;gap:1.5rem;flex-wrap:wrap;align-items:center}
+.bar{display:flex;align-items:center;gap:.5rem;margin:.25rem 0;font-size:12px}
+.bar .n{width:80px}.bar .t{flex:1;background:var(--row);border-radius:4px;height:10px;min-width:160px}
+.bar .f{height:10px;border-radius:4px;background:var(--acc)}
+.tabs{display:flex;gap:.4rem;margin-bottom:.7rem}
+.tabs button{background:transparent;color:var(--fg);border:1px solid var(--bd)}
+.tabs button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.filters{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.7rem}
+.filters>*{width:auto;flex:0 1 220px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:.45rem .55rem;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--mut)}
+tr.f{cursor:pointer}tr.f:hover{background:var(--row)}
+.badge{color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px}
+code,pre{font:12px ui-monospace,Menlo,Consolas,monospace;word-break:break-all;white-space:pre-wrap}
+td.det{background:var(--row)}
+.wrap{overflow-x:auto}
+.err{color:#dc2626}
+</style>
+</head>
+<body>
+<header><h1>🔍 LabScan</h1><span class="muted small">Dashboard de vulnerabilidades</span><span id="status" class="small err"></span></header>
+<main class="layout">
+<aside>
+  <section class="card">
+    <h2>Nova análise</h2>
+    <label for="kind">Tipo</label>
+    <select id="kind"><option value="path">Diretório / arquivo</option><option value="image">Imagem Docker (.tar ou nome)</option></select>
+    <label for="target">Alvo</label>
+    <input type="text" id="target" placeholder="/caminho/do/projeto" autocomplete="off">
+    <label class="chk"><input type="checkbox" id="offline"> Modo offline (sem consulta à OSV.dev)</label>
+    <p><button id="run">Analisar</button></p>
+    <p id="msg" class="small muted"></p>
+  </section>
+  <section class="card"><h2>Histórico</h2><ul id="history"></ul></section>
+</aside>
+<section id="content"><div class="card muted">Inicie uma análise ou selecione uma do histórico.</div></section>
+</main>
+<script nonce="__NONCE__">
+(() => {
+"use strict";
+const params = new URLSearchParams(location.search);
+const TOKEN = params.get("token") || "";
+if (params.has("token")) history.replaceState(null, "", location.pathname);
+const SEV = ["CRITICAL","HIGH","MEDIUM","LOW","INFO"];
+const COLORS = {CRITICAL:"#7f1d1d",HIGH:"#dc2626",MEDIUM:"#d97706",LOW:"#0891b2",INFO:"#6b7280"};
+const $ = id => document.getElementById(id);
+let current = null, tab = "findings", poll = null;
+const filters = {sev:"", mod:"", q:""};
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null) e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return e;
+}
+function svg(tag, attrs) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  return e;
+}
+async function api(path, opts = {}) {
+  const res = await fetch(path, {...opts, headers: {"X-LabScan-Token": TOKEN, "Content-Type": "application/json"}});
+  if (!res.ok) {
+    let m = res.statusText;
+    try { m = (await res.json()).error || m; } catch (e) {}
+    if (res.status === 401) $("status").textContent = "Token inválido: abra a URL exibida no terminal.";
+    throw new Error(m);
+  }
+  return res;
+}
+function saveBlob(blob, name) {
+  const a = el("a", {href: URL.createObjectURL(blob), download: name});
+  document.body.append(a); a.click(); a.remove();
+}
+async function download(path, name, type) {
+  const r = await api(path);
+  saveBlob(await r.blob(), name);
+}
+const msg = t => { $("msg").textContent = t; };
+
+async function loadHistory(openLatest) {
+  const list = await (await api("/api/scans")).json();
+  const ul = $("history"); ul.replaceChildren();
+  if (!list.length) ul.append(el("li", {class: "muted small", text: "Nenhuma análise ainda."}));
+  for (const s of list) {
+    const label = s.status === "running" ? "⏳ em andamento" : s.status === "error" ? "❌ erro" : s.total + " achados";
+    ul.append(el("li", {class: "h" + (current && current.id === s.id ? " sel" : ""), onclick: () => openScan(s.id)},
+      el("b", {text: (s.kind === "image" ? "🐳 " : "📁 ") + label}),
+      el("div", {class: "muted small", text: s.target}),
+      el("div", {class: "muted small", text: s.started})));
+  }
+  if (openLatest && list.length) openScan(list[0].id);
+}
+
+async function openScan(id) {
+  clearInterval(poll);
+  const job = await (await api("/api/scans/" + id)).json();
+  current = job;
+  if (job.status === "running") {
+    $("content").replaceChildren(el("div", {class: "card"}, "⏳ Analisando ", el("code", {text: job.target}), "…"));
+    poll = setInterval(async () => {
+      const j = await (await api("/api/scans/" + id)).json();
+      if (j.status !== "running") { clearInterval(poll); loadHistory(false); openScan(id); }
+    }, 1500);
+  } else if (job.status === "error") {
+    $("content").replaceChildren(el("div", {class: "card err"}, "Erro na análise: " + job.error));
+  } else {
+    render();
+  }
+  loadHistory(false);
+}
+
+function donut(counts) {
+  const total = SEV.reduce((a, s) => a + counts[s], 0);
+  const r = 54, C = 2 * Math.PI * r;
+  const s = svg("svg", {viewBox: "0 0 140 140", width: "140", height: "140", role: "img", "aria-label": "Achados por severidade"});
+  s.append(svg("circle", {cx: 70, cy: 70, r, fill: "none", stroke: "#8884", "stroke-width": 18}));
+  let acc = 0;
+  for (const sev of SEV) {
+    if (!counts[sev]) continue;
+    const len = counts[sev] / total * C;
+    s.append(svg("circle", {cx: 70, cy: 70, r, fill: "none", stroke: COLORS[sev], "stroke-width": 18,
+      "stroke-dasharray": len + " " + (C - len), "stroke-dashoffset": -acc, transform: "rotate(-90 70 70)"}));
+    acc += len;
+  }
+  const t = svg("text", {x: 70, y: 76, "text-anchor": "middle", "font-size": 24, "font-weight": 700, fill: "currentColor"});
+  t.textContent = total; s.append(t);
+  return s;
+}
+
+function badge(sev) {
+  const b = el("span", {class: "badge", text: sev}); b.style.background = COLORS[sev]; return b;
+}
+
+function render() {
+  const d = current.data, c = d.summary.counts;
+  const root = $("content"); root.replaceChildren();
+
+  const head = el("div", {class: "card"},
+    el("div", {}, el("b", {text: d.target}), " ", el("span", {class: "muted small", text: `(${d.kind === "image" ? "imagem Docker" : "diretório"} · ${d.started}${d.offline ? " · offline" : ""})`})),
+    el("div", {class: "muted small", text: `${d.nfiles} arquivos analisados · ${d.summary.components} componentes` + (d.meta && d.meta.os ? " · SO: " + d.meta.os : "")}));
+  for (const n of d.notes || []) head.append(el("div", {class: "small muted", text: "ℹ️ " + n}));
+  const acts = el("p", {},
+    el("button", {class: "sec", onclick: () => saveBlob(new Blob([JSON.stringify(d, null, 2)], {type: "application/json"}), "labscan-" + current.id + ".json"), text: "⬇ JSON"}), " ",
+    el("button", {class: "sec", onclick: () => download(`/api/scans/${current.id}/sbom`, "sbom-" + current.id + ".cdx.json"), text: "⬇ SBOM CycloneDX"}), " ",
+    el("button", {class: "sec", onclick: () => download(`/api/scans/${current.id}/html`, "labscan-" + current.id + ".html"), text: "⬇ HTML"}), " ",
+    el("button", {class: "sec", onclick: async () => { if (confirm("Excluir esta análise?")) { await api("/api/scans/" + current.id, {method: "DELETE"}); current = null; root.replaceChildren(); loadHistory(false); } }, text: "🗑 Excluir"}));
+  head.append(acts);
+  root.append(head);
+
+  const cards = el("div", {class: "cards"});
+  for (const s of SEV) {
+    const b = el("b", {text: c[s]}); b.style.color = COLORS[s];
+    cards.append(el("div", {class: "sc"}, b, s));
+  }
+  root.append(cards);
+
+  const mods = {};
+  for (const f of d.findings) mods[f.module] = (mods[f.module] || 0) + 1;
+  const max = Math.max(1, ...Object.values(mods));
+  const bars = el("div", {});
+  for (const [m, n] of Object.entries(mods)) {
+    const f = el("div", {class: "f"}); f.style.width = (n / max * 100) + "%";
+    bars.append(el("div", {class: "bar"}, el("span", {class: "n", text: m}), el("div", {class: "t"}, f), el("span", {text: n})));
+  }
+  root.append(el("div", {class: "card charts"}, donut(c), el("div", {}, el("b", {text: "Por módulo"}), bars)));
+
+  const tabs = el("div", {class: "tabs"});
+  for (const [k, label] of [["findings", `Achados (${d.findings.length})`], ["components", `Componentes / SBOM (${d.components.length})`]]) {
+    tabs.append(el("button", {class: tab === k ? "on" : "", text: label, onclick: () => { tab = k; render(); }}));
+  }
+  const body = el("div", {class: "card"}, tabs);
+  body.append(tab === "findings" ? findingsView(d) : componentsView(d));
+  root.append(body);
+}
+
+function findingsView(d) {
+  const box = el("div", {});
+  const sel = el("select", {onchange: e => { filters.sev = e.target.value; draw(); }}, el("option", {value: "", text: "Todas as severidades"}), SEV.map(s => el("option", {value: s, text: s})));
+  const mods = [...new Set(d.findings.map(f => f.module))];
+  const msel = el("select", {onchange: e => { filters.mod = e.target.value; draw(); }}, el("option", {value: "", text: "Todos os módulos"}), mods.map(m => el("option", {value: m, text: m})));
+  const q = el("input", {type: "text", placeholder: "Buscar…", oninput: e => { filters.q = e.target.value.toLowerCase(); draw(); }});
+  sel.value = filters.sev; msel.value = filters.mod; q.value = filters.q;
+  box.append(el("div", {class: "filters"}, sel, msel, q));
+  const holder = el("div", {class: "wrap"}); box.append(holder);
+  function draw() {
+    const rows = d.findings.filter(f => (!filters.sev || f.severity === filters.sev) && (!filters.mod || f.module === filters.mod) &&
+      (!filters.q || (f.title + f.file + f.detail + f.cwe + (f.rule_id || "") + (f.vuln_id || "")).toLowerCase().includes(filters.q)));
+    const tb = el("tbody", {});
+    for (const f of rows.slice(0, 500)) {
+      const det = el("tr", {class: "d"}, el("td", {class: "det", colspan: 5},
+        el("div", {}, el("b", {text: "Evidência: "}), el("code", {text: f.detail || "—"})),
+        el("div", {}, el("b", {text: "Correção: "}), f.recommendation),
+        el("div", {class: "muted small", text: [f.rule_id && "regra " + f.rule_id, f.vuln_id && "vuln " + f.vuln_id, f.ref].filter(Boolean).join(" · ")})));
+      det.hidden = true;
+      tb.append(el("tr", {class: "f", onclick: () => { det.hidden = !det.hidden; }},
+        el("td", {}, badge(f.severity)), el("td", {text: f.module}), el("td", {text: f.title}),
+        el("td", {}, el("code", {text: f.file + (f.line ? ":" + f.line : "")})), el("td", {text: f.cwe})), det);
+    }
+    const t = el("table", {}, el("thead", {}, el("tr", {}, ["Sev.", "Módulo", "Achado", "Local", "CWE"].map(h => el("th", {text: h})))), tb);
+    holder.replaceChildren(t);
+    if (rows.length > 500) holder.append(el("p", {class: "muted small", text: `Exibindo 500 de ${rows.length}. Refine os filtros ou exporte o JSON.`}));
+    if (!rows.length) holder.append(el("p", {class: "muted", text: "Nenhum achado para os filtros atuais."}));
+  }
+  draw();
+  return box;
+}
+
+function componentsView(d) {
+  const tb = el("tbody", {});
+  for (const c of d.components.slice(0, 1000)) {
+    tb.append(el("tr", {}, el("td", {text: c.ecosystem}), el("td", {text: c.name}), el("td", {text: c.version}), el("td", {}, el("code", {text: c.purl}))));
+  }
+  const t = el("table", {}, el("thead", {}, el("tr", {}, ["Ecossistema", "Nome", "Versão", "purl"].map(h => el("th", {text: h})))), tb);
+  const w = el("div", {class: "wrap"}, t);
+  if (!d.components.length) w.append(el("p", {class: "muted", text: "Nenhum componente identificado."}));
+  if (d.components.length > 1000) w.append(el("p", {class: "muted small", text: "Exibindo 1000; baixe o SBOM para a lista completa."}));
+  return w;
+}
+
+$("kind").addEventListener("change", e => {
+  $("target").placeholder = e.target.value === "image" ? "nginx:1.25  ou  /caminho/imagem.tar" : "/caminho/do/projeto";
+});
+$("run").addEventListener("click", async () => {
+  const target = $("target").value.trim();
+  if (!target) { msg("Informe o alvo."); return; }
+  $("run").disabled = true; msg("");
+  try {
+    const r = await (await api("/api/scan", {method: "POST", body: JSON.stringify({kind: $("kind").value, target, offline: $("offline").checked})})).json();
+    await loadHistory(false); openScan(r.id);
+  } catch (e) { msg(e.message); }
+  $("run").disabled = false;
+});
+loadHistory(true).catch(e => { $("status").textContent = e.message; });
+})();
+</script>
+</body>
+</html>
